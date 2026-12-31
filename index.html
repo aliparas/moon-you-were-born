@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>The moon you were born under</title>
+<!-- The moon you were born under. Made with code by @aliparas122 (WebGL, no libraries).
+     Pick a date and see that night's moon. The phase comes from the average length of a moon month (29.53 days), so it can be off by about half a day. -->
+<style>*{margin:0;box-sizing:border-box}html,body{height:100%;overflow:hidden;background:#05060e;--ink:#f2ead8;--back:#0a0c18}canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none}
+#top{transition:opacity .6s;position:fixed;left:0;right:0;top:5%;text-align:center;color:#f2ead8;pointer-events:none}#day{font:min(44px,9.6vw)/1 Pen}#kind{font:italic min(18px,4.2vw)/1.3 Serif2;opacity:.75;margin-top:4px}
+input{font:18px Serif2;background:none;color:#f2ead8;border:1.4px solid currentColor;border-radius:7px;padding:7px 10px;color-scheme:dark}</style>
+</head><body><canvas id="c" aria-label="The moon. Drag to move through time."></canvas><div id="top"><div id="day"></div><div id="kind"></div></div>
+<script type="module">
+import { credit, line, button, chime, whoosh, ease, mix, clamp, fonts, filming } from './kit/kit.js';
+const $ = s => document.querySelector(s), cv = $('#c'), gl = cv.getContext('webgl2', { antialias: false, preserveDrawingBuffer: true }), SYN = 29.530588853, DAY = 864e5, NEW = Date.UTC(2000, 0, 6, 18, 14);
+const age = ms => (((ms - NEW) / DAY / SYN) % 1 + 1) % 1, lit = p => (1 - Math.cos(p * Math.PI * 2)) / 2, KIND = ['new moon', 'waxing crescent', 'first quarter', 'waxing gibbous', 'full moon', 'waning gibbous', 'last quarter', 'waning crescent'];
+const kind = p => KIND[p < .034 || p > .966 ? 0 : p < .216 ? 1 : p < .284 ? 2 : p < .466 ? 3 : p < .534 ? 4 : p < .716 ? 5 : p < .784 ? 6 : 7];
+// The surface is worked out once when the page opens and kept as a picture; after that only the light moves.
+const NOISE = `#version 300 es
+precision highp float; out vec4 o; uniform float size; uniform sampler2D T;
+float h3(vec3 p){ p = fract(p * vec3(.1031, .1030, .0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }
+vec3 at(vec2 px){ vec2 q = px / size * 2.12 - 1.06; q *= min(1., .9995 / max(length(q), .0001)); vec3 n = vec3(q, sqrt(max(0., 1. - dot(q, q)))); float a = .35; n.xy = mat2(cos(a), -sin(a), sin(a), cos(a)) * n.xy; return n; }`;
+const HILLS = NOISE + `
+float n3(vec3 p){ vec3 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(mix(h3(i), h3(i + vec3(1,0,0)), f.x), mix(h3(i + vec3(0,1,0)), h3(i + vec3(1,1,0)), f.x), f.y), mix(mix(h3(i + vec3(0,0,1)), h3(i + vec3(1,0,1)), f.x), mix(h3(i + vec3(0,1,1)), h3(i + 1.), f.x), f.y), f.z); }
+float fbm(vec3 p){ float a = .5, s = 0.; for (int i = 0; i < 5; i++) { s += a * n3(p); p = p * 2.03 + 7.1; a *= .5; } return s; }
+void main(){ vec3 p = at(gl_FragCoord.xy); o = vec4(fbm(p * 3.) * .7, smoothstep(.44, .60, fbm(p * 1.5 + vec3(2.3, .4, 1.))), 0., 1.); }`;
+const CRATERS = NOISE + `
+uniform vec4 K; uniform vec3 cell;
+void main(){ vec4 was = texelFetch(T, ivec2(gl_FragCoord.xy), 0); vec3 q = (at(gl_FragCoord.xy) + K.w) * K.x, c = floor(q) + cell; float k = h3(c + 3.1), v = 0.; if (k <= K.y) { vec3 m = c + .25 + .5 * vec3(h3(c), h3(c + 9.), h3(c + 17.)); float d = length(q - m) / (.16 + .34 * k / K.y); v = smoothstep(1., .75, d) * (-.55 + .45 * d * d) + .35 * exp(-pow((d - 1.) * 6., 2.)); } o = vec4(was.r + v * K.z, was.g, 0., 1.); }`;
+const NORMALS = NOISE + `
+float h(ivec2 p){ return texelFetch(T, clamp(p, ivec2(0), ivec2(size) - 1), 0).r; }
+void main(){ ivec2 p = ivec2(gl_FragCoord.xy); vec4 s = texelFetch(T, p, 0); vec2 q = gl_FragCoord.xy / size * 2.12 - 1.06; q *= min(1., .9995 / max(length(q), .0001)); vec3 n = vec3(q, sqrt(max(0., 1. - dot(q, q)))); float e = size / 2.12 / 4.;
+  vec3 g = vec3((h(p + ivec2(2, 0)) - h(p - ivec2(2, 0))) * e, (h(p + ivec2(0, 2)) - h(p - ivec2(0, 2))) * e, 0.); g -= n * dot(g, n); g *= min(1., 9. / max(length(g), .001)); vec3 nn = normalize(n - g * .11); o = vec4(nn.xy, s.r, s.g); }`;
+const fs = `#version 300 es
+precision highp float; out vec4 o; uniform vec2 R; uniform float t, pa, pb, meet; uniform vec4 A, B; uniform sampler2D T;
+float h3(vec3 p){ p = fract(p * vec3(.1031, .1030, .0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }
+vec3 moon(vec2 q, float ph, float full, out float cover){ float r2 = dot(q, q); cover = smoothstep(1.004, .992, sqrt(r2)); vec3 n = vec3(q, sqrt(max(0., 1. - r2))); vec4 s = texture(T, (q + 1.06) / 2.12); vec3 nn = vec3(s.xy, sqrt(max(0., 1. - dot(s.xy, s.xy))));
+  float th = ph * 6.28318; vec3 L = vec3(sin(th), 0., -cos(th)); float d = smoothstep(-.02, .5, dot(nn, L)) * smoothstep(-.10, .08, dot(n, L)); d = mix(d, smoothstep(.0, .8, nn.z) * .92, full);          // when the two halves meet, all of it is lit
+  vec3 alb = mix(vec3(.95, .92, .86), vec3(.44, .45, .48), s.w * .85) * (.76 + .36 * s.z); return alb * (d * 1.25 + vec3(.012, .016, .028)); }
+void main(){ vec2 u = (gl_FragCoord.xy * 2. - R) / R.y; vec3 c = mix(vec3(.020, .024, .055), vec3(.05, .055, .11), smoothstep(1., -1., u.y));
+  vec2 g = gl_FragCoord.xy / R.y * 210.; vec2 id = floor(g); float s = h3(vec3(id, 1.)); c += step(.988, s) * smoothstep(.42, 0., length(fract(g) - .5)) * (.35 + .65 * h3(vec3(id, 5.))) * (.7 + .3 * sin(t * 2. + s * 900.));
+  float ca, cb; vec2 qa = (u - A.xy) / A.z, qb = (u - B.xy) / B.z; float la = (1. - cos(pa * 6.28318)) * .5, lb = (1. - cos(pb * 6.28318)) * .5; vec3 halo = vec3(.55, .62, .85); c += halo * .34 * la * A.w * exp(-max(0., length(qa) - 1.) * 2.6); c += halo * .34 * lb * B.w * exp(-max(0., length(qb) - 1.) * 2.6);
+  vec3 ma = moon(qa, pa, smoothstep(.7, 1., meet), ca) * A.w, mb = moon(qb, pb, 0., cb) * B.w * (1. - smoothstep(.7, 1., meet));
+  c *= 1. - max(ca * A.w, cb * B.w); c += ma * ca + mb * cb; c += halo * meet * .5 * exp(-max(0., length(qa) - 1.) * 1.6) * (1. - ca); o = vec4(pow(c / (1. + c * .16), vec3(.86)), 1.); }`;
+const sh = (k, s) => { const o = gl.createShader(k); gl.shaderSource(o, s); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) console.error(gl.getShaderInfoLog(o)); return o; }, make = f => { const p = gl.createProgram(); gl.attachShader(p, sh(gl.VERTEX_SHADER, '#version 300 es\nvoid main(){ vec2 p = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 4. - 1.; gl_Position = vec4(p, 0., 1.); }')); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, f)); gl.linkProgram(p); return p; };
+gl.getExtension('EXT_color_buffer_float'); gl.getExtension('EXT_color_buffer_half_float'); const SIZE = Math.min(innerWidth, innerHeight) > 700 || filming ? 1400 : 1000;
+const layer = () => { const x = gl.createTexture(), f = gl.createFramebuffer(); gl.bindTexture(gl.TEXTURE_2D, x); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA16F, SIZE, SIZE); for (const [a, b] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, a, b); gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, x, 0); return [x, f]; };
+let one = layer(), two = layer(); const pass = (p, set) => { gl.useProgram(p); gl.bindFramebuffer(gl.FRAMEBUFFER, two[1]); gl.bindTexture(gl.TEXTURE_2D, one[0]); gl.viewport(0, 0, SIZE, SIZE); gl.uniform1f(gl.getUniformLocation(p, 'size'), SIZE); set?.(p); gl.drawArrays(gl.TRIANGLES, 0, 3); [one, two] = [two, one]; };
+pass(make(HILLS)); const cr = make(CRATERS); for (const k of [[3.2, .34, .34, 0], [7, .42, .2, 4 / 7], [15, .5, .1, 9 / 15]]) for (let i = 0; i < 27; i++) pass(cr, p => { gl.uniform4f(gl.getUniformLocation(p, 'K'), ...k); gl.uniform3f(gl.getUniformLocation(p, 'cell'), i % 3 - 1, (i / 3 | 0) % 3 - 1, (i / 9 | 0) - 1); }); pass(make(NORMALS));
+gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.bindTexture(gl.TEXTURE_2D, one[0]); const pr = make(fs); gl.useProgram(pr); const V = Object.fromEntries(['R', 't', 'pa', 'pb', 'meet', 'A', 'B'].map(n => [n, gl.getUniformLocation(pr, n)]));
+const TODAY = filming ? Date.UTC(2026, 11, 29, 20) : Date.now(), fmt = ms => new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+let when = TODAY, from = TODAY, to = TODAY, go0 = -9, sec = 1, t0 = performance.now(), mode = 'one', mAt = -1, hers = 0, his = 0, lastKind = ''; const now = () => (performance.now() - t0) / 1000;
+function travel(ms, s = 4) { from = when; to = ms; go0 = now(); sec = s; $('#top').style.opacity = 1; whoosh(.3, s * .8, 300, 1500); line('', { place: 'end' }); }
+const fulls = ms => Math.floor((TODAY - ms) / DAY / SYN);
+function tell() { line(`${fulls(when).toLocaleString('en')} full moons\nhave looked for you since`, { place: 'end', size: 32, at: innerWidth < innerHeight * .75 ? '78%' : '80%' }); for (let i = 0; i < 6; i++) chime(i, .4, i * .13); }
+// two people: her moon, and a date for him whose moon is the other half of hers
+function both(a, b) { hers = a; his = b; mode = 'two'; mAt = now(); line('', { place: 'end' }); whoosh(.35, 2.4, 200, 900); for (let i = 0; i < 12; i++) chime(i, .4, 1 + i * .2); }
+function again() { when = from = to = TODAY; go0 = -9; mode = 'one'; mAt = -1; $('#top').style.opacity = filming ? 0 : 1; line('', { place: 'end' }); }
+credit(); const pick = document.createElement('input'); pick.type = 'date'; pick.style.cssText = 'position:static;opacity:1;width:auto'; pick.setAttribute('aria-label', 'Your birthday'); pick.value = '1999-03-15'; button('Show me my moon', () => { mode = 'one'; const d = Date.parse(pick.value + 'T20:00Z'); if (d) { travel(d, 4); setTimeout(tell, 4400); } }); $('.k-bar').prepend(pick);
+let drag = 0; cv.addEventListener('pointerdown', e => { drag = e.clientX || 1; }); addEventListener('pointerup', () => drag = 0); cv.addEventListener('pointermove', e => { if (drag && mode === 'one') { when += (e.clientX - drag) * DAY * .08; from = to = when; go0 = -9; drag = e.clientX; } });
+const size = () => { const D = filming ? 1.5 : Math.min(devicePixelRatio, 1.25); cv.width = innerWidth * D; cv.height = innerHeight * D; gl.viewport(0, 0, cv.width, cv.height); }; addEventListener('resize', size); size(); await fonts;
+(function draw() {
+  requestAnimationFrame(draw); const t = now(), k = ease((t - go0) / sec); if (go0 > -5) when = from + (to - from) * k; const as = innerWidth / innerHeight, big = Math.min(.56, as * .66), p = age(when); let A = [0, -.03, big, 1], B = [0, 0, 1, 0], pa = p, pb = 0, meet = 0;
+  if (mode === 'two') { const q = t - mAt, a = ease(q / 1.4), c = ease((q - 2.2) / 2.6), r = mix(big, Math.min(.40, as * .40), a), x = as * .46 * (1 - c); pa = age(hers); pb = age(his); A = [-x * a, .10 * (1 - c) * a + .04, mix(r, big, c), 1]; B = [x * a, -.12 * (1 - c) + .04, mix(r, big, c), a]; meet = c;
+    // when they meet, light simply adds up: her half and his half
+    $('#day').textContent = c < .5 ? `${fmt(hers).replace(/ \d+$/, '')}  &  ${fmt(his).replace(/ \d+$/, '')}` : 'Two halves'; $('#kind').textContent = c < .5 ? `${kind(pa)}, ${kind(pb)}` : 'one full moon'; if (c > .5 && c < .55) lastKind = ''; }
+  else { $('#day').textContent = fmt(when); const s = `${kind(p)}, ${Math.round(lit(p) * 100)}% lit`; $('#kind').textContent = s; }
+  if (mode === 'two') B[3] = Math.max(0, B[3]); gl.uniform2f(V.R, cv.width, cv.height); gl.uniform1f(V.t, t); gl.uniform1f(V.pa, pa); gl.uniform1f(V.pb, pb); gl.uniform1f(V.meet, meet); gl.uniform4f(V.A, ...A); gl.uniform4f(V.B, ...B); gl.drawArrays(gl.TRIANGLES, 0, 3);
+})();
+window.site = { travel, tell, both, again, age, lit, kind, date: s => Date.parse(s + 'T20:00Z'), when: () => when };
+</script></body></html>
